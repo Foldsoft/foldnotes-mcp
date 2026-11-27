@@ -498,6 +498,10 @@ def rename_tag(
 
 @mcp.tool()
 def list_tasks(
+    today: bool = False,
+    upcoming: bool = False,
+    late: bool = False,
+    scheduled: str | None = None,
     due_today: bool = False,
     due_tomorrow: bool = False,
     due_this_week: bool = False,
@@ -516,9 +520,35 @@ def list_tasks(
 ) -> str:
     """List tasks across all notes with filtering.
 
+    "Today" in FoldNotes means the Today list, as the app's Tasks view and its
+    widgets show it: for "what's on today", "what should I do today" or "my
+    day", use today=True, not due_today. Each task in the result says which
+    list it is on (`list`: overdue, due_today or today, the Today list's
+    headings; done_today; or upcoming) and when, in the app's words (`when`:
+    "Due today", "2 days late", "In progress", "Fri · due Mon"). `when` is for
+    showing; the days are `due` and `scheduled` (YYYY-MM-DD, the user's own
+    local days). Several list and due filters combine as "any of"; the other
+    filters narrow them.
+
     Args:
-        due_today: Show tasks due today and not yet overdue (a task due today
-            becomes overdue at 5 PM). Several due filters combine as "any of".
+        today: The Today list: overdue tasks, tasks due today, tasks scheduled
+            for today or an earlier day (late to start included), and tasks in
+            progress unless scheduled for a later day. A deadline wins: a task
+            due today is on it whatever its scheduled day. In the Tasks view's
+            order. With all=True, the tasks done today too. Needs an fn newer
+            than FoldNotes for Mac 1.3.6.
+        upcoming: The Upcoming list: open tasks not on Today, by their
+            scheduled day, else their due day, soonest first. Needs an fn newer
+            than FoldNotes for Mac 1.3.6.
+        late: Tasks late to start: their scheduled day has passed and they
+            haven't been started. Never counted as overdue, which goes by the
+            due date alone. Needs an fn newer than FoldNotes for Mac 1.3.6.
+        scheduled: Tasks scheduled for a day (the day the user plans to do
+            them): today, this-week, next-week, none, or a date (tomorrow,
+            2026-11-14, next monday). Needs an fn with Tasks 2.0.
+        due_today: Tasks due today and not yet overdue, by the due date alone
+            (a task due today becomes overdue at 5 PM). Not the Today list: use
+            today=True for that.
         due_tomorrow: Show tasks due tomorrow.
         due_this_week: Show tasks due this week (today and the next six days).
         days: Show tasks due in the next N days, counting today.
@@ -539,6 +569,14 @@ def list_tasks(
         collection: Collection name, UUID, or path.
     """
     args = ["tasks"]
+    if today:
+        args.append("--today")
+    if upcoming:
+        args.append("--upcoming")
+    if late:
+        args.append("--late")
+    if scheduled:
+        args += ["--scheduled", scheduled]
     if due_today:
         args.append("--due-today")
     if due_tomorrow:
@@ -577,6 +615,7 @@ def add_task(
     text: str,
     note: str | None = None,
     due: str | None = None,
+    scheduled: str | None = None,
     priority: str | None = None,
     project: str | None = None,
     context: str | None = None,
@@ -588,7 +627,11 @@ def add_task(
         text: Task description text.
         note: Target note title. Omit to add the task to the end of today's
             daily note (created if needed) — the same rule as Siri's Add Task.
-        due: Due date (YYYY-MM-DD, 'today', 'tomorrow', 'next monday', etc.).
+        due: Due date, the deadline (YYYY-MM-DD, 'today', 'tomorrow',
+            'next monday', etc.).
+        scheduled: Scheduled day, the day the user plans to do it (the same
+            forms as due). It puts the task on the Today list from that day.
+            Refused when it is after the due date. Needs an fn with Tasks 2.0.
         priority: Priority level: high, medium, low.
         project: Project name for the task.
         context: Context(s) for the task; comma-separate for several (e.g. "errand,phone").
@@ -597,6 +640,8 @@ def add_task(
     args = ["tasks", "add", text] + _note_args(note)
     if due:
         args += ["--due", due]
+    if scheduled:
+        args += ["--scheduled", scheduled]
     if priority:
         args += ["--priority", priority]
     if project:
@@ -731,6 +776,8 @@ def set_task(
     task_id: str | None = None,
     due: str | None = None,
     clear_due: bool = False,
+    scheduled: str | None = None,
+    clear_scheduled: bool = False,
     priority: str | None = None,
     clear_priority: bool = False,
     project: str | None = None,
@@ -739,7 +786,7 @@ def set_task(
     clear_context: bool = False,
     collection: str | None = None,
 ) -> str:
-    """Amend an existing task's due date, priority, project, or context.
+    """Amend an existing task's due date, scheduled day, priority, project, or context.
 
     Identify the task by `task_id` (exact, preferred) or `text` (substring),
     then pass at least one field to change. Amending metadata preserves the
@@ -753,7 +800,14 @@ def set_task(
             one task; if several match, the command is refused — pass task_id.
         task_id: Exact task UUID from `list_tasks`. Preferred.
         due: New due date (YYYY-MM-DD, 'today', 'tomorrow', 'next monday', ...).
+            A due date before the task's scheduled day moves the scheduled day
+            to it.
         clear_due: Remove the due date instead of setting one.
+        scheduled: New scheduled day, the day the user plans to do it (the same
+            forms as due). Refused when it is after the due date: move the due
+            date first. Needs an fn with Tasks 2.0.
+        clear_scheduled: Remove the scheduled day (a repeating task stops
+            repeating, as it needs one). Needs an fn with Tasks 2.0.
         priority: New priority: high, medium, low.
         clear_priority: Remove the priority.
         project: New project name.
@@ -770,6 +824,10 @@ def set_task(
         args += ["--due", due]
     if clear_due:
         args += ["--clear-due"]
+    if scheduled:
+        args += ["--scheduled", scheduled]
+    if clear_scheduled:
+        args += ["--clear-scheduled"]
     if priority:
         args += ["--priority", priority]
     if clear_priority:
@@ -919,7 +977,8 @@ def daily_note(
     Args:
         date: Date (YYYY-MM-DD, 'today', 'yesterday', 'tomorrow'). Default: today.
         create: Create the daily note if it doesn't exist.
-        tasks: Show tasks from the daily note.
+        tasks: Show the tasks written in that daily note. Not the Today list:
+            for what's on today, use list_tasks with today=True.
         collection: Collection name, UUID, or path.
     """
     args = ["daily"]
@@ -958,8 +1017,12 @@ def daily_overdue(
 ) -> str:
     """Insert or refresh the overdue / due-today task block in a daily note.
 
-    Rewrites the block in place if it is already present, so repeated calls
-    are safe. Creates the daily note if it doesn't exist.
+    The block is a snapshot written into the note: its Overdue and Due Today
+    sections go by due dates alone. It is not the Today list, which also holds
+    tasks scheduled for today or earlier and tasks in progress: for what's on
+    today, use list_tasks with today=True. Rewrites the block in place if it
+    is already present, so repeated calls are safe. Creates the daily note if
+    it doesn't exist.
 
     Args:
         date: Date for the daily note (default: today).
@@ -978,9 +1041,10 @@ def daily_summary(
 ) -> str:
     """Insert or refresh the activity summary block in a daily note.
 
-    Summarises the notes touched on that day. Rewrites the block in place if
-    it is already present, so repeated calls are safe. Creates the daily note
-    if it doesn't exist.
+    Summarises the notes touched on that day: what was done, not what's on.
+    For what's on today, use list_tasks with today=True. Rewrites the block in
+    place if it is already present, so repeated calls are safe. Creates the
+    daily note if it doesn't exist.
 
     Args:
         date: Date for the daily note (default: today).
