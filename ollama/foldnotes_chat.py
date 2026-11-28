@@ -374,7 +374,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "remove_task",
-            "description": "Permanently delete a task line from a note (does NOT go to trash). Identify by task_id (exact, preferred) or text (substring).",
+            "description": "Permanently delete a task from a note, with its comments and the lines indented under it (does NOT go to trash). Identify by task_id (exact, preferred) or text (substring).",
             "parameters": {
                 "type": "object",
                 "properties": {

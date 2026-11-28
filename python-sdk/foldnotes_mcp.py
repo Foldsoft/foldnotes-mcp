@@ -852,11 +852,12 @@ def remove_task(
     task_id: str | None = None,
     collection: str | None = None,
 ) -> str:
-    """Delete a task line from a note.
+    """Delete a task from a note, with its comments and the lines indented under it.
 
     Identify the task by `task_id` (exact, preferred) or `text` (substring).
-    This permanently removes the task line from the note body — unlike
-    delete_note it does not go to the trash. Prefer `task_id`, and confirm with
+    This permanently removes the task from the note body (its line, its `> `
+    comments and the lines indented under it) — unlike delete_note it does not
+    go to the trash. Prefer `task_id`, and confirm with
     `list_tasks` first when matching by text. Surviving tasks keep their UUIDs.
 
     Args:
