@@ -23,7 +23,7 @@ Commands:
     /tools          — list available tools
 """
 
-__version__ = "2.4.1"
+__version__ = "2.5.0"
 
 import argparse
 import datetime
@@ -48,7 +48,7 @@ SYSTEM_PROMPT = """You are a helpful assistant with access to the user's FoldNot
 Guidelines:
 - When the user asks about their notes, search or list them first before answering.
 - When showing note content, format it clearly.
-- For task queries, use the list_tasks tool with appropriate filters.
+- For task queries, use the list_tasks tool with appropriate filters. For "what's on today" or "my day", use today=true (the Today list, as the app shows it), not due_today.
 - Be concise but thorough. Quote relevant sections from notes when answering questions.
 - If a tool returns an error, explain it to the user and suggest alternatives.
 - You can chain multiple tool calls — e.g. search for a topic, then show the full note.
@@ -253,11 +253,16 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "list_tasks",
-            "description": "List tasks across all notes. Filter by status, due date, priority, project.",
+            "description": "List tasks across all notes. For \"what's on today\", use today (the Today list), not due_today. Filter by list, scheduled day, status, due date, priority, project.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "due_today": {"type": "boolean", "description": "Show only tasks due today."},
+                    "today": {"type": "boolean", "description": "The Today list, as the app's Tasks view shows it: overdue, due today, scheduled for today or earlier, and in progress."},
+                    "upcoming": {"type": "boolean", "description": "The Upcoming list: open tasks not on Today, by their scheduled day, else their due day."},
+                    "late": {"type": "boolean", "description": "Tasks late to start: their scheduled day has passed and they haven't been started."},
+                    "scheduled": {"type": "string", "description": "Tasks scheduled for a day: today, this-week, next-week, none, or a date (tomorrow, 2026-11-14, next monday)."},
+                    "created": {"type": "string", "description": "Tasks created on a day: today, yesterday, or a date (2026-11-14, last friday)."},
+                    "due_today": {"type": "boolean", "description": "Show only tasks due today, by the due date alone (not the Today list)."},
                     "due_tomorrow": {"type": "boolean", "description": "Show tasks due tomorrow."},
                     "due_this_week": {"type": "boolean", "description": "Show tasks due this week (today and the next six days)."},
                     "days": {"type": "integer", "description": "Show tasks due in the next N days, counting today."},
@@ -282,6 +287,7 @@ TOOLS = [
                     "text": {"type": "string", "description": "Task description."},
                     "note": {"type": "string", "description": "Target note title. Omit for today's daily note."},
                     "due": {"type": "string", "description": "Due date (YYYY-MM-DD or natural language)."},
+                    "scheduled": {"type": "string", "description": "Scheduled day, the day to do it (the same forms as due). It puts the task on the Today list from that day."},
                     "priority": {"type": "string", "enum": ["high", "medium", "low"], "description": "Priority level."},
                     "project": {"type": "string", "description": "Project name."},
                 },
@@ -353,7 +359,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "set_task",
-            "description": "Amend a task's due date, priority, or project. Identify by task_id (exact, preferred) or text (substring); pass at least one field to change. Preserves the task's UUID.",
+            "description": "Amend a task's due date, scheduled day, priority, or project. Identify by task_id (exact, preferred) or text (substring); pass at least one field to change. Preserves the task's UUID.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -362,6 +368,8 @@ TOOLS = [
                     "task_id": {"type": "string", "description": "Exact task UUID from list_tasks. Preferred."},
                     "due": {"type": "string", "description": "New due date (YYYY-MM-DD or natural language)."},
                     "clear_due": {"type": "boolean", "description": "Remove the due date."},
+                    "scheduled": {"type": "string", "description": "New scheduled day, the day to do it (the same forms as due). Refused when it is after the due date."},
+                    "clear_scheduled": {"type": "boolean", "description": "Remove the scheduled day (a repeating task stops repeating)."},
                     "priority": {"type": "string", "enum": ["high", "medium", "low"], "description": "New priority."},
                     "clear_priority": {"type": "boolean", "description": "Remove the priority."},
                     "project": {"type": "string", "description": "New project name."},
@@ -382,6 +390,24 @@ TOOLS = [
                     "text": {"type": "string", "description": "Task text (case-insensitive substring). Must match exactly one task, else the command is refused — use task_id to disambiguate."},
                     "task_id": {"type": "string", "description": "Exact task UUID from list_tasks. Preferred."},
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "move_task",
+            "description": "Move a task to another note, keeping it the same task: its id, created date, comments and the lines indented under it go with it. Identify by task_id (exact, preferred) or text (substring).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "The note to move it to: its title, filename or UUID (a daily note's title is its date, e.g. 20261117)."},
+                    "note": {"type": "string", "description": "Note containing the task now. Optional — without it the task is found across all notes; a text match in several notes is refused (use task_id)."},
+                    "text": {"type": "string", "description": "Task text (case-insensitive substring). Must match exactly one task, else the command is refused — use task_id to disambiguate."},
+                    "task_id": {"type": "string", "description": "Exact task UUID from list_tasks. Preferred."},
+                    "heading": {"type": "string", "description": "A heading in the 'to' note, by its words: the task goes at the end of its section. Omit for the end of the note."},
+                },
+                "required": ["to"],
             },
         },
     },
@@ -695,6 +721,16 @@ def execute_tool(name: str, args: dict) -> str:
 
     elif name == "list_tasks":
         cmd = ["tasks"]
+        if args.get("today"):
+            cmd.append("--today")
+        if args.get("upcoming"):
+            cmd.append("--upcoming")
+        if args.get("late"):
+            cmd.append("--late")
+        if args.get("scheduled"):
+            cmd += ["--scheduled", args["scheduled"]]
+        if args.get("created"):
+            cmd += ["--created", args["created"]]
         if args.get("due_today"):
             cmd.append("--due-today")
         if args.get("due_tomorrow"):
@@ -721,6 +757,8 @@ def execute_tool(name: str, args: dict) -> str:
         cmd = ["tasks", "add", args["text"]] + _note_args(args)
         if args.get("due"):
             cmd += ["--due", args["due"]]
+        if args.get("scheduled"):
+            cmd += ["--scheduled", args["scheduled"]]
         if args.get("priority"):
             cmd += ["--priority", args["priority"]]
         if args.get("project"):
@@ -748,6 +786,10 @@ def execute_tool(name: str, args: dict) -> str:
             cmd += ["--due", args["due"]]
         if args.get("clear_due"):
             cmd.append("--clear-due")
+        if args.get("scheduled"):
+            cmd += ["--scheduled", args["scheduled"]]
+        if args.get("clear_scheduled"):
+            cmd.append("--clear-scheduled")
         if args.get("priority"):
             cmd += ["--priority", args["priority"]]
         if args.get("clear_priority"):
@@ -763,6 +805,15 @@ def execute_tool(name: str, args: dict) -> str:
         if sel is None:
             return json.dumps({"error": "Provide either text or task_id."}, indent=2)
         return json.dumps(run_fn(["tasks", "remove"] + sel + _note_args(args), collection), indent=2)
+
+    elif name == "move_task":
+        sel = _task_selector(args)
+        if sel is None:
+            return json.dumps({"error": "Provide either text or task_id."}, indent=2)
+        cmd = ["tasks", "move"] + sel + _note_args(args) + ["--to", args["to"]]
+        if args.get("heading"):
+            cmd += ["--heading", args["heading"]]
+        return json.dumps(run_fn(cmd, collection), indent=2)
 
     elif name == "list_tags":
         cmd = ["tags"]
