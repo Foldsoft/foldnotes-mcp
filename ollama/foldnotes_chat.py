@@ -23,7 +23,7 @@ Commands:
     /tools          — list available tools
 """
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 
 import argparse
 import datetime
